@@ -15,12 +15,16 @@ UIFLY = ('ui_hero_pose', 'ui_hero_pose_ag2', 'ui_hero_select_fly')   # menus don
 HEAD = .95   # en el aire, altura de la cabeza respecto de la de Vindicta
 def opts(k):
     """como se resuelve cada clip"""
-    o = dict(air=bool(re.search(AIR, k)), up=14 if re.search('run|sprint', k) and 'crouch' not in k else 0 if re.search('slide|mantle|knockdown', k) else 9); m = re.fullmatch('(aim_)?ability_flight_(\\w+)', k)
+    o = dict(air=bool(re.search(AIR, k)), up=0. if re.search('mantle|knockdown', k) else None); o['guard'] = 'calma' if 'out_of_combat' in k else 'arma'
+    if re.search('shopping|zipline|ui_hero_pose|knockdown|melee|dash_ground|parry|sleep|mantle|lift', k): o['dodge'] = 'piso' if re.search('shopping|melee_[qhs]|dash_ground|parry|sleep|knockdown_[sml]', k) else 'cuerpo'
+    if 'out_of_combat_run' in k: o['steady'] = float(os.environ.get('STEADY', .7))
+    if re.search('melee|parry', k): o['dodge'] += ' golpe'   # el bloqueo es una guardia de bateador: el rifle va por atras del hombro, como el de Vindicta
+    m = re.fullmatch('(aim_)?ability_flight_(\\w+)', k)
     if re.search(FREE, k): o['clamp'] = False
     if m or k in UIFLY or re.search('hornet_fly|into_fly', k):
         d = DIR.get(m and m.group(2), (0, 0)); o.update(air=True, wings=1., shake=.010, lean=(16*d[1], -13*d[0]))
         if k == 'ability_flight_jump': o.update(wings=lambda ts: ease((ts-.10)/.20), lean=lambda ts: np.stack([-24*np.exp(-((ts-.42)/.22)**2), 0*ts], 1))   # enciende, las alas se abren de golpe y se van hacia atras con el envion
-        if k in UIFLY: o.update(shake=0., twist=0.)
+        if k in UIFLY: o.update(shake=0.)
     return o
 _ROOT = lambda P, i: P[:, i['root_motion'], 1]
 def flat(o, ts): return {k: v(ts) if callable(v) else v for k, v in o.items()}
@@ -41,12 +45,22 @@ def convert(k):
 ADDS = [k for k in ALL if 'm_additiveType' in doc(k)]
 def based(k): return 'ability_flight_center' if 'flight' in k else 'item_stand_idle' if 'item' in k else 'out_of_combat_stand_idle' if 'out_of_combat' in k else 'weapon_crouch_idle' if 'crouch' in k else 'weapon_stand_idle'
 def additive(k):
-    """(c, ts, T, R de base, dT, dR): lo que hay que sumarle a la pose de Sniper"""
-    b = based(k); o = Glb(CL+b+'.glb'); a = Glb(CL+k+'.glb'); D = a.dur(); n = max(int(round(D*30))+1, 1); ts = np.linspace(0, D, n); TA, RA = a.sample(None, ts); TB, RB = o.sample(None, [0.]); T1, R1 = np.repeat(TB, n+1, 0), np.repeat(RB, n+1, 0)
-    for i, x in enumerate(o.names):
+    """(c, ts, T, R de base, dT, dR): lo que hay que sumarle a la pose de Sniper. Cada hueso suma el mismo giro que el de Vindicta, llevado a sus ejes: asi la suma da bien sobre cualquier clip"""
+    b = based(k); o = Glb(CL+b+'.glb'); a = Glb(CL+k+'.glb'); D = a.dur(); n = max(int(round(D*30))+1, 1); ts = np.linspace(0, D, n); TA, RA = a.sample(None, ts); TB, RB = o.sample(None, [0.]); _, Qb = o.fk(TB, RB); kw = opts(b); kw['shake'] = 0.
+    c, _, TN, RN, PN, QN = solve(o, np.zeros(1), TB, RB, **flat(kw, np.zeros(1))); m = len(o.names); dT = np.zeros((n, m, 3)); dR = np.tile([0., 0, 0, 1], (n, m, 1)); ci = {x: i for x, i in c.idx.items() if x}
+    for x, i in ci.items():
         j = a.idx.get(x)
-        if j is not None and x and not x.startswith('hornet') and i in o.par: T1[1:, i] += TA[:, j]; R1[1:, i] = qmul(R1[1:, i], RA[:, j])
-    kw = opts(b); kw['shake'] = 0.; t1 = np.arange(n+1)/30.; kw['twist'] = float(autotwist(o, *o.fk(*o.sample(None, np.linspace(0, o.dur(), 30))))[0]); c, _, TN, RN, PN, QN = solve(o, t1, T1, R1, **flat(kw, t1)); return c, ts, TN[0], RN[0], TN[1:]-TN[:1], norm(qmul(rep(qinv(RN[0]), n), RN[1:]))
+        if j is None or x.startswith('hornet') or x in FOL or x in WING.values() or i not in o.par: continue
+        h = ONE if x.startswith(('leg_', 'ankle', 'ball', 'arm_upper_L', 'arm_lower_L', 'hand_L')) else qmul(qinv(Qb[0, i]), QN[0, i]); dR[:, i] = norm(qmul(qmul(rep(qinv(h), n), RA[:, j]), rep(h, n)))
+        if x == 'pelvis': dT[:, i] = TA[:, j]*RAT
+    for x, y in FOL.items():   # guias de pies: el mismo corrimiento, a su escala
+        i, j = ci.get(x), a.idx.get(x)
+        if i is not None and j is not None and 'ankle' in y and i in o.par: h = qmul(qinv(Qb[0, i]), QN[0, i]); dT[:, i] = TA[:, j]*RAT; dR[:, i] = norm(qmul(qmul(rep(qinv(h), n), RA[:, j]), rep(h, n)))
+    P, Q = c.fk(rep(TN[0], n)+dT, norm(qmul(rep(RN[0], n), dR)))
+    for x, y in (('hand_R_IK_target', 'hand_R'), ('hand_L_IK_target', 'hand_L')):   # guias de manos: van con la mano
+        if x not in ci: continue
+        i, p, h = ci[x], c.par[ci[x]], ci[y]; rel = qmul(qinv(QN[0, h]), QN[0, i]); q = qmul(Q[:, h], rep(rel, n)); t = qrot(qinv(Q[:, p]), P[:, h]-P[:, p]); dT[:, i] = t-TN[0, i]; dR[:, i] = norm(qmul(rep(qinv(RN[0, i]), n), qmul(qinv(Q[:, p]), q)))
+    return c, ts, TN[0], RN[0], dT, dR
 def job(a):
     k, C = a; d = doc(k); f = re.search(r'm_sourceFilename = "([^"]+)"', d).group(1); o = M_+f'dmx/sn/{k}.dmx'; tpl = DEC+f
     if k in ADDS:   # se guardan como pose entera y el compilador le resta la de base, que viaja en otro archivo
