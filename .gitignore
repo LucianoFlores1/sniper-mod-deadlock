@@ -1,0 +1,16 @@
+# Material de Valve extraido de los juegos y paquetes armados: no se publica
+assets/
+build/
+custom_mod_source/
+*.vpk
+*_c
+*.dmx
+*.glb
+*.png
+*.mp3
+*.wav
+
+__pycache__/
+*.pyc
+*.npz
+*.ogg
