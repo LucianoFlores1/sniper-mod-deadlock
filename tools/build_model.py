@@ -54,6 +54,9 @@ sp, sq = dg.world(*GB['spine_3']); noz = [qrot(qinv(sq), dg.world(warp(NOZ[s_]+n
 hb = lambda p, s_: '{ _class = "Hitbox" hitbox_mins = [ %f, %f, %f ] hitbox_maxs = [ %f, %f, %f ] name = "jetpack_%s" parent_bone = "spine_3" surface_property = "" translation_only = false group_id = 0 },' % (*(p-1.1), *(p+1.1), s_)
 sets = [('jetpack', list(zip(noz, 'LR'))), ('jetpack_l', [(noz[0], 'L')]), ('jetpack_r', [(noz[1], 'R')])]   # las dos toberas juntas y cada una por separado, para el fuego
 i = v.index('[', v.index('children', v.index('_class = "HitboxSetList"')))+1; v = v[:i]+''.join('\n{ _class = "HitboxSet" name = "%s" children = [\n%s\n] },' % (n, '\n'.join(hb(p, s_) for p, s_ in q)) for n, q in sets)+v[i:]
+# un punto de enganche por tobera, mirando como el cuerpo (x adelante, z arriba): de ahi sale el fuego del dash, que lo dispara el propio clip
+at = lambda p, s_: '\n{ _class = "Attachment" name = "%s" ignore_rotation = false parent_bone = "spine_3" relative_origin = [ %f, %f, %f ] relative_angles = [ %f, %f, %f ] weight = 1.0 },' % (JET[s_], *p, *eul(qinv(sq)))
+i = v.index('[', v.index('children', v.index('_class = "AttachmentList"')))+1; v = v[:i]+''.join(at(p, s_) for p, s_ in zip(noz, 'LR'))+v[i:]
 # mira del rifle: el brillo va en la lente
 g = PARTS['gun']['P']; o = g[g[:, 0] > .30].mean(0)*K; q = GB['muzzle_fx'][1]; lens = qrot(qinv(q), o-MUZ)*INCH; v, nl = re.subn(r'(name = "attach_scope_fx".*?relative_origin = \[)[^\]]+', lambda m: m.group(1)+' %f, %f, %f ' % tuple(lens), v, count=1, flags=re.S); print('mira', lens.round(1), nl)
 open(AD+'/hornet.vmdl', 'w', encoding='utf8').write(v); print('toberas', np.round(noz, 1).tolist()); print(len(bones), 'huesos,', len(NEW), 'con fisica,', nj, 'articulaciones')

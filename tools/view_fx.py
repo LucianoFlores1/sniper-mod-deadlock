@@ -8,14 +8,15 @@ def curve(ops, f, u):
     for x in ops:
         if x['_class'] == '"C_OP_SetFloat"' and x['m_nOutputField'] == str(f): c = x['m_InputValue']['m_Curve']['m_spline']; k *= np.interp(u, [float(p['x']) for p in c], [float(p['y']) for p in c])
     return k
-def sim(name, noz, vh, cam):
+def sim(name, noz, vh, cam, turn=None):
     r = be.NEW[name]; I, O_ = r['m_Initializers'], r['m_Operators']; e = r['m_Emitters'][0]; g = lambda c: next((x for x in I if x['_class'] == f'"{c}"'), None); fl = {x.get('m_nOutputField'): x['m_InputValue'] for x in I if x['_class'] == '"C_INIT_InitFloat"'}; T = 6.; dt = 1/60
     if '1' not in fl or 'Trails' not in r['m_Renderers'][0]['_class'] and 'Sprites' not in r['m_Renderers'][0]['_class']: return []
     n = int(rnd(e['m_flEmitRate'])*T) if 'm_flEmitRate' in e else int(rnd(e['m_nParticlesToEmit'])); Q = []; lk = any('LockToBone' in x['_class'] or 'PositionLock' in x['_class'] for x in O_); mv = next((x for x in O_ if 'BasicMovement' in x['_class']), None); G_ = V_(mv['m_Gravity']) if mv else np.zeros(3); dr = float(mv['m_fDrag']) if mv else 0
+    dash = name.startswith('sn_dash'); n *= 1+dash   # el del dash sale una vez por tobera y gira con la espalda
     for i in range(n):
         lf = rnd(fl['1']); age = RN_.uniform(0, T); age = age if 'm_flEmitRate' in e else .12
         if age > lf: continue
-        v = g('C_INIT_VelocityRandom'); vel = RN_.uniform(V_(v['m_LocalCoordinateSystemSpeedMin']), V_(v['m_LocalCoordinateSystemSpeedMax'])) if v else np.zeros(3); p = noz[RN_.integers(2)].copy() if g('C_INIT_CreateOnModel') else np.zeros(3); f = g('C_INIT_PositionOffset')
+        v = g('C_INIT_VelocityRandom'); vel = RN_.uniform(V_(v['m_LocalCoordinateSystemSpeedMin']), V_(v['m_LocalCoordinateSystemSpeedMax'])) if v else np.zeros(3); p = noz[RN_.integers(2)].copy() if g('C_INIT_CreateOnModel') or dash else np.zeros(3); vel = turn(vel) if dash else vel; f = g('C_INIT_PositionOffset')
         if f: p += RN_.uniform(V_(f['m_OffsetMin']), V_(f['m_OffsetMax'])+1e-9)
         w = g('C_INIT_RingWave')
         if w: t = RN_.uniform(0, 6.283); d = np.array([np.cos(t), np.sin(t), 0]); p += d*rnd(w['m_flInitialRadius']); vel += d*RN_.uniform(rnd(w['m_flInitialSpeedMin']), rnd(w['m_flInitialSpeedMax']))
@@ -37,6 +38,6 @@ if __name__ == '__main__':
         if k not in memo: memo[k] = convert(k)
         c, ts, TN, RN, PN, QN = memo[k]; f = int(round(float(u)*(len(ts)-1))); ix = c.idx; r0 = PN[f, ix['root_motion']]; o, w = PN[f, ix['spine_3']]-r0, qmul(QN[f, ix['spine_3']], qinv(GB['spine_3'][1])); nz = [(lambda p: np.array([p[2], p[0], p[1]])*39.37)(o+qrot(w, warp(NOZ[s])-GB['spine_3'][0])) for s in 'LR']; cell_ = cell(PN, QN, ix, f)
         for n in sorted(be.NEW):
-            if any(re.fullmatch(x, n) for x in fx.split('+')): cell_ += sim(n, nz, vh, np.array(cam))
+            if any(re.fullmatch(x, n) for x in fx.split('+')): cell_ += sim(n, nz, vh, np.array(cam), lambda v: (lambda q: np.array([q[2], q[0], q[1]]))(qrot(w, np.array([v[1], v[2], v[0]]))))
         C.append(cell_)
     grid(a[0], C, cm, D, float(E.get('Y', 1.1)), HT, cols=int(E.get('COLS', 5)), W=int(E.get('W', 330)), H=int(E.get('W', 330)))

@@ -19,6 +19,7 @@ def opts(k):
     if re.search('shopping|zipline|ui_hero_pose|knockdown|melee|dash_ground|parry|sleep|mantle|lift', k): o['dodge'] = 'piso' if re.search('shopping|melee_[qhs]|dash_ground|parry|sleep|knockdown_[sml]', k) else 'cuerpo'
     if 'out_of_combat_run' in k: o['steady'] = float(os.environ.get('STEADY', .7))
     if re.search('melee|parry', k): o['dodge'] += ' golpe'   # el bloqueo es una guardia de bateador: el rifle va por atras del hombro, como el de Vindicta
+    if k in DASH: e = DASH[k][1]/30; o.update(wings=lambda ts: ease(ts/.09)*(1-ease((ts-e*.75)/.28)), shake=.008)   # las alas se abren de golpe y se pliegan al terminar
     m = re.fullmatch('(aim_)?ability_flight_(\\w+)', k)
     if re.search(FREE, k): o['clamp'] = False
     if m or k in UIFLY or re.search('hornet_fly|into_fly', k):
@@ -26,6 +27,14 @@ def opts(k):
         if k == 'ability_flight_jump': o.update(wings=lambda ts: ease((ts-.10)/.20), lean=lambda ts: np.stack([-24*np.exp(-((ts-.42)/.22)**2), 0*ts], 1))   # enciende, las alas se abren de golpe y se van hacia atras con el envion
         if k in UIFLY: o.update(shake=0.)
     return o
+JET = {'L': 'attach_jetpack_left', 'R': 'attach_jetpack_right'}; DASH = {'dash_ground': ('piso', 17), 'dash_air_forward': ('adelante', 14), 'dash_air_back': ('atras', 14), 'dash_air_left': ('izquierda', 14), 'dash_air_right': ('derecha', 14)}   # para donde va cada dash y cuantos cuadros (de 30 por segundo) dura su evento
+def dash_events(k, d):
+    """cada dash enciende la mochila: un fuego por tobera y el golpe de propulsor. Es la misma via que usa Airheart, la heroina de Deadlock con mochila"""
+    if k not in DASH: return d
+    way, n = DASH[k]; tr = lambda c, body: '\n\t\t{\n\t\t\tm_type = "Duration"\n\t\t\tm_bIsSyncTrack = false\n\t\t\tm_eventClassName = "%s"\n\t\t\tm_events = \n\t\t\t[\n\t\t\t\t{\n\t\t\t\t\t_class = "%s"\n%s\t\t\t\t},\n\t\t\t]\n\t\t},' % (c, c, ''.join(f'\t\t\t\t\t{a} = {b}\n' for a, b in body))
+    fire = lambda p: tr('CNmClipDocEvent_Particle', [('m_flStartTime', '0.0'), ('m_flDuration', f'{n}.0'), ('m_relevance', '"ServerOnly"'), ('m_type', '"Create"'), ('m_target', '"Self"'), ('m_particleSystem', f'resource:"particles/sniper/sn_dash_{way}.vpcf"'), ('m_tags', '""'), ('m_bStopImmediately', 'false'), ('m_bDetachFromOwner', 'false'), ('m_bPlayEndCap', 'false'), ('m_attachmentPoint0', f'"{p}"'), ('m_attachmentType0', '"PATTACH_POINT_FOLLOW"'), ('m_attachmentPoint1', '""'), ('m_attachmentType1', '"PATTACH_INVALID"'), ('m_config', '""'), ('m_effectForConfig', '""')])
+    snd = tr('CNmClipDocEvent_TaggedSound', [('m_flStartTime', '1.0'), ('m_flDuration', '0.0'), ('m_relevance', '"ClientAndServer"'), ('m_bContinuePlayingSoundAtDurationEnd', 'false'), ('m_flDurationInterruptionThreshold', '0.9'), ('m_position', '"None"'), ('m_attachmentName', '""'), ('m_name', '"dash_jet"')])
+    i = d.index('[', d.index('m_eventTracks'))+1; return d[:i]+fire(JET['L'])+fire(JET['R'])+snd+d[i:]
 _ROOT = lambda P, i: P[:, i['root_motion'], 1]
 def flat(o, ts): return {k: v(ts) if callable(v) else v for k, v in o.items()}
 def finish(k, c, ts, T, R, o):
@@ -62,7 +71,7 @@ def additive(k):
         i, p, h = ci[x], c.par[ci[x]], ci[y]; rel = qmul(qinv(QN[0, h]), QN[0, i]); q = qmul(Q[:, h], rep(rel, n)); t = qrot(qinv(Q[:, p]), P[:, h]-P[:, p]); dT[:, i] = t-TN[0, i]; dR[:, i] = norm(qmul(rep(qinv(RN[0, i]), n), qmul(qinv(Q[:, p]), q)))
     return c, ts, TN[0], RN[0], dT, dR
 def job(a):
-    k, C = a; d = doc(k); f = re.search(r'm_sourceFilename = "([^"]+)"', d).group(1); o = M_+f'dmx/sn/{k}.dmx'; tpl = DEC+f
+    k, C = a; d = dash_events(k, doc(k)); f = re.search(r'm_sourceFilename = "([^"]+)"', d).group(1); o = M_+f'dmx/sn/{k}.dmx'; tpl = DEC+f
     if k in ADDS:   # se guardan como pose entera y el compilador le resta la de base, que viaja en otro archivo
         c, ts, T0, R0, dT, dR = additive(k); n = len(ts); tpl = DEC+M_+f'clips/{k}.vnmclip+non_additive.dmx'; TN = T0[None]+dT; RN = norm(qmul(np.repeat(R0[None], n, 0), dR)); b = M_+f'dmx/sn/_{k}.dmx'; write_dmx(tpl, f'{C}/{b}', c, np.array([0., 1/30]), np.repeat(T0[None], 2, 0), np.repeat(R0[None], 2, 0))
         d = re.sub(r'\tm_additive\w+ = [^\n]+\n|\tm_nAdditive\w+ = [^\n]+\n', '', d); d = re.sub(r'(\tm_sourceFilename = [^\n]+\n)', lambda m: m.group(1)+f'\tm_additiveType = "RelativeToAnimationFrame"\n\tm_additiveBaseFilename = "{b}"\n\tm_additiveBaseFrame = "FirstFrame"\n', d)

@@ -1,6 +1,6 @@
 """Mete el audio de origen en los archivos de sonido de Vindicta (que sirven de molde), con el volumen del original.
 blender -b --factory-startup --python build_sounds.py -- <audio de origen> <vsnd_c de Vindicta> <salida> [parte/partes]"""
-import sys, os, glob, struct, tempfile, numpy as np, aud; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sys, os, re, glob, struct, tempfile, numpy as np, aud; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from concurrent.futures import ThreadPoolExecutor
 from kv3bin import *; from sound_map import *
 a_ = sys.argv[sys.argv.index('--')+1:]; RB, DL, OUT = a_[:3]; PT, NP = map(int, (a_[3] if len(a_) > 3 else '0/1').split('/')); TMP = tempfile.mkdtemp(prefix='rb_snd_')
@@ -17,6 +17,8 @@ def frames(b):
 src = {rel(f, RB, '.mp3'): f for e in ('mp3', 'wav') for f in glob.glob(f'{RB}/**/*.{e}', recursive=True)}; dst = {rel(f, DL, '.vsnd_c'): f for f in glob.glob(DL+'/**/*.vsnd_c', recursive=True)}
 with ThreadPoolExecutor(3) as ex: L = dict(zip(src, ex.map(loud, src.values())))
 P_ = pick(dst, src, {k: v[2] for k, v in L.items()})
+for t, (o, m, g) in EXTRA.items(): P_[t] = (o, g); dst[t] = os.path.join(DL, '..', 'moldes', 'sounds', m+'.vsnd_c')
+P_ = {t: v for t, v in P_.items() if re.search(os.environ.get('ONLY', ''), t)}
 def one(it):
     i, (t, (s, g)) = it; x = open(dst[t], 'rb').read(); fs = struct.unpack_from('<I', x)[0]; q = f'{TMP}/{i}'; open(q+'_o.mp3', 'wb').write(x[fs:]); ro, _, _ = loud(q+'_o.mp3'); rs, pk, _ = L[s]
     def head(x): ct = next(b for b in blocks(x) if b[0] == b'CTRL'); k = KV3(x[ct[1]:ct[1]+ct[2]]); assert k.ok; return ct, k, k.root['m_vSound']
@@ -25,7 +27,10 @@ def one(it):
         for u in sorted(glob.glob(os.path.dirname(dst[t])+'/*.vsnd_c')):
             y = open(u, 'rb').read(); c2, k2, v2 = head(y)
             if v2['m_flDuration'].t == 5 and v2['m_nChannels'].v == ch and v2['m_nLoopStart'].v == v['m_nLoopStart'].v: x, ct, k, v = y, c2, k2, v2; fs = struct.unpack_from('<I', x)[0]; break
-    gain = min(ro/rs*10**(g/20), .97/pk); aud.Sound(src[s]).rechannel(ch).resample(44100, aud.RESAMPLE_QUALITY_HIGH if hasattr(aud, 'RESAMPLE_QUALITY_HIGH') else 2).volume(gain).write(q+'.mp3', 44100, ch, aud.FORMAT_S16, aud.CONTAINER_MP3, aud.CODEC_MP3, 128000*ch)
+    gain = min(ro/rs*10**(g/20), .97/pk); w = aud.Sound(src[s]).rechannel(ch).resample(44100, aud.RESAMPLE_QUALITY_HIGH if hasattr(aud, 'RESAMPLE_QUALITY_HIGH') else 2).volume(gain).data(); w = w.reshape(len(w), -1)
+    # el codificador rellena con basura el ultimo bloque si queda incompleto (se oye un clic): se le dan bloques de 1152 enteros, con silencio al final o, si el sonido se repite, recortado
+    w = w[:len(w)//1152*1152] if v['m_nLoopStart'].v >= 0 else np.concatenate([w, np.zeros((1152+-len(w) % 1152, w.shape[1]), w.dtype)]); aud.Sound.buffer(np.ascontiguousarray(w, np.float32), 44100).write(q+'.mp3', 44100, ch, aud.FORMAT_S16, aud.CONTAINER_MP3, aud.CODEC_MP3, 128000*ch)
+    if v['m_nLoopStart'].v < 0: z = aud.Sound(q+'.mp3').data(); assert np.abs(z[-400:]).max() < .05, (t, 'clic al final')
     b, n, sr, c2 = frames(open(q+'.mp3', 'rb').read()); assert (sr, c2) == (44100, ch), (t, sr, c2)
     assert all([k.put(v['m_nSampleCount'], n), k.put(v['m_flDuration'], n/sr), k.put(v['m_nStreamingSize'], len(b))]), t
     if v['m_nLoopStart'].v == 0 and v['m_nLoopEnd'].v: assert k.put(v['m_nLoopEnd'], n-1), t

@@ -22,6 +22,8 @@ MAP = [
   (r'unselect', [V+'deny'], 0), (r'hornet_select', [V+'spawn'], 0), (r'match_start|convo|portrait|pre_game', [V+'spawn', V+'respawn'], 0),
   (r'killed_in_lane|revenge|tower_got_denied', [V+'anger'], 0), (r'kill|streak|interrupt|parry', [V+'kill', V+'kill_arrow'], 0), (r'close_call|near_miss|unkillable|outnumbered|last_one', [V+'underattack', V+'anger'], 0),
   (r'big_|clutch|pick_up|see_money|rejuv', [V+'happy', V+'doubdam', V+'laugh'], 0), (r'hooked|grabbed|lassoed', [V+'anger'], 0), (r'use_', [V+'cast', V+'attack', V+'manta'], 0), (r'leave_base|leaving', [V+'respawn', V+'move'], 0), (r'hunt|enemy_', [V+'attack'], 0), (r'ally_', [V+'happy', V+'move'], 0), (r'^vo/', [V+'move', V+'lasthit'], 0)]
+# sonidos que Vindicta no tiene: {nuevo: (origen, molde del que salen formato y volumen, ganancia extra)}. El volumen es el del sonido de dash propio de Bookworm
+EXTRA = {f'player/movement/vindicta/sn_dash_jet_{i:02d}': (f'{M}dash_{i:02d}', f'player/movement/bookworm/bookworm_dash_sweetener_{i:02d}', 5) for i in (1, 2, 3)}
 SHORT = r'effort|/ping/|pain_small'   # aca importa que sea corto
 def pick(targets, sources, dur):
     """{destino: origen} repartiendo las lineas sin repetir mientras alcancen"""
